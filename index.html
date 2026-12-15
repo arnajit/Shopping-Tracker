@@ -29,6 +29,10 @@
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .qty{display:grid;grid-template-columns:1fr 92px;gap:6px}
   .hint{font-size:11px;color:var(--muted);margin-top:3px}
+  .disc{display:grid;grid-template-columns:1fr 110px;gap:6px}
+  .disc input:disabled{background:#f3f5f9;color:#aab}
+  .pvd{font-size:12px;color:var(--muted);margin-top:2px}
+  .tag{display:inline-block;background:#e6f4ea;color:var(--good);border-radius:6px;padding:0 6px;font-size:11.5px;font-weight:600;margin-left:4px}
   .preview{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--brand2);border-radius:10px;padding:10px 12px;margin:2px 0 12px;font-size:13px}
   .preview b{font-size:19px}
   .preview .s{color:var(--good)} .preview .s.over{color:var(--bad)}
@@ -118,6 +122,18 @@
         <input id="fPrice" inputmode="decimal" placeholder="same as MRP">
       </div>
     </div>
+    <div class="field">
+      <label for="fDiscType">Extra discount (optional)</label>
+      <div class="disc">
+        <select id="fDiscType">
+          <option value="none">No extra discount</option>
+          <option value="pct">% off</option>
+          <option value="amt">₹ off (per price qty)</option>
+        </select>
+        <input id="fDiscValue" inputmode="decimal" placeholder="e.g. 2" disabled aria-label="Discount amount">
+      </div>
+      <div class="hint">For offers like "Extra 2% off" or "Save ₹10" when the reduced price isn't written. Applied on the offer price (or MRP if there's no offer price).</div>
+    </div>
     <div class="grid2">
       <div class="field">
         <label>This price is for</label>
@@ -137,7 +153,7 @@
       </div>
     </div>
     <div class="preview">
-      <div><div>Line total</div><b id="pvTotal">₹0.00</b></div>
+      <div><div>Line total</div><b id="pvTotal">₹0.00</b><div class="pvd" id="pvDetail"></div></div>
       <div class="s" id="pvSave">—</div>
     </div>
     <div class="row">
@@ -297,8 +313,8 @@
   }
 
   function cleanItem(it) {
-    const { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status } = it;
-    return { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status };
+    const { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status, discType, discValue } = it;
+    return { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status, discType: discType || 'none', discValue: discValue || 0 };
   }
 
   let toastTimer;
@@ -316,14 +332,30 @@
     const perQty = num(it.perQty) || 1;
     const qty = num(it.qty);
     const pu = UNITS[it.perUnit], qu = UNITS[it.qtyUnit];
-    if (!pu || !qu || pu.group !== qu.group) return { ok: false, mrp, price, perQty, qty, total: 0, mrpTotal: 0, savings: 0 };
+    // Extra discount on top of the price: % off, or ₹ off per "price is for" quantity
+    const discType = (it.discType === 'pct' || it.discType === 'amt') ? it.discType : 'none';
+    const discValue = discType === 'none' ? 0 : Math.max(0, num(it.discValue));
+    let finalPrice = price;
+    if (discType === 'pct') finalPrice = price * (1 - Math.min(discValue, 100) / 100);
+    if (discType === 'amt') finalPrice = Math.max(0, price - discValue);
+    finalPrice = Math.round(finalPrice * 10000) / 10000;
+    const base = { mrp, price, perQty, qty, discType, discValue, finalPrice: r2(finalPrice) };
+    if (!pu || !qu || pu.group !== qu.group) return Object.assign(base, { ok: false, total: 0, mrpTotal: 0, savings: 0 });
     const factor = (qty * qu.f) / (perQty * pu.f);
-    const total = r2(price * factor), mrpTotal = r2(mrp * factor);
-    return { ok: true, mrp, price, perQty, qty, total, mrpTotal, savings: r2(mrpTotal - total) };
+    const total = r2(finalPrice * factor), mrpTotal = r2(mrp * factor);
+    return Object.assign(base, { ok: true, total, mrpTotal, savings: r2(mrpTotal - total) });
   }
   function applyCalc(it) {
     const c = calc(it);
-    Object.assign(it, { mrp: c.mrp, price: c.price, perQty: c.perQty, qty: c.qty, total: c.total, mrpTotal: c.mrpTotal, savings: c.savings });
+    Object.assign(it, {
+      mrp: c.mrp, price: c.price, perQty: c.perQty, qty: c.qty, total: c.total, mrpTotal: c.mrpTotal, savings: c.savings,
+      discType: c.discType, discValue: c.discValue, finalPrice: c.finalPrice
+    });
+  }
+  function discText(it) {
+    if (it.discType === 'pct' && num(it.discValue) > 0) return `${fmtQ(it.discValue)}% off`;
+    if (it.discType === 'amt' && num(it.discValue) > 0) return `₹${fmtQ(it.discValue)} off`;
+    return '';
   }
   function totals() {
     let pay = 0, mrp = 0;
@@ -432,6 +464,7 @@
       map.set(u.id, it);
     });
     state.items = [...map.values()].sort((a, b) => (a.addedOn < b.addedOn ? 1 : -1));
+    state.items.forEach(applyCalc);
   }
 
   async function loadTrip(trip) {
@@ -482,8 +515,16 @@
   /* ---------- Form ---------- */
   const f = {
     name: $('#fName'), mrp: $('#fMrp'), price: $('#fPrice'),
-    perQty: $('#fPerQty'), perUnit: $('#fPerUnit'), qty: $('#fQty'), qtyUnit: $('#fQtyUnit')
+    perQty: $('#fPerQty'), perUnit: $('#fPerUnit'), qty: $('#fQty'), qtyUnit: $('#fQtyUnit'),
+    discType: $('#fDiscType'), discValue: $('#fDiscValue')
   };
+  function updateDiscInput() {
+    const t = f.discType.value;
+    f.discValue.disabled = t === 'none';
+    f.discValue.placeholder = t === 'pct' ? 'e.g. 2 (%)' : t === 'amt' ? 'e.g. 10 (₹)' : '—';
+    if (t === 'none') f.discValue.value = '';
+  }
+  f.discType.addEventListener('change', () => { updateDiscInput(); if (f.discType.value !== 'none') f.discValue.focus(); });
   let editingId = null;
 
   function fillUnits(sel, group, value) {
@@ -504,7 +545,8 @@
     return {
       name: f.name.value.trim(), mrp, price,
       perQty: f.perQty.value.trim() || 1, perUnit: f.perUnit.value,
-      qty: f.qty.value.trim(), qtyUnit: f.qtyUnit.value
+      qty: f.qty.value.trim(), qtyUnit: f.qtyUnit.value,
+      discType: f.discType.value, discValue: f.discValue.value.trim()
     };
   }
 
@@ -514,11 +556,18 @@
     const s = $('#pvSave');
     s.classList.toggle('over', c.savings < 0);
     s.textContent = c.savings > 0 ? `You save ${money(c.savings)}` : c.savings < 0 ? `⚠ ${money(-c.savings)} above MRP` : (c.total ? 'No discount' : '—');
+    const pu = UNITS[f.perUnit.value] || { label: '' };
+    const perLabel = num(c.perQty) === 1 ? pu.label : `${fmtQ(c.perQty)} ${pu.label}`;
+    const d = discText(c);
+    $('#pvDetail').textContent = c.price > 0
+      ? (d ? `${money(c.price)} − ${d} = ${money(c.finalPrice)}/${perLabel}` : `${money(c.finalPrice)}/${perLabel}`)
+      : '';
   }
 
   function resetForm() {
     f.name.value = ''; f.mrp.value = ''; f.price.value = '';
     f.perQty.value = '1'; f.qty.value = '1';
+    f.discType.value = 'none'; updateDiscInput();
     editingId = null;
     $('#formTitle').textContent = 'Add item to cart';
     $('#submitBtn').textContent = 'Add to cart 🛒';
@@ -531,6 +580,8 @@
     f.name.value = it.name; f.mrp.value = it.mrp; f.price.value = it.price;
     f.perQty.value = fmtQ(it.perQty); fillUnits(f.perUnit, null, it.perUnit);
     f.qty.value = fmtQ(it.qty); syncQtyUnits(it.qtyUnit);
+    f.discType.value = it.discType || 'none'; updateDiscInput();
+    f.discValue.value = it.discType && it.discType !== 'none' ? fmtQ(it.discValue) : '';
     $('#formTitle').textContent = 'Edit item';
     $('#submitBtn').textContent = 'Update item';
     $('#cancelEdit').hidden = false;
@@ -554,6 +605,8 @@
     if (num(fi.mrp) <= 0) return toast('Enter the MRP or offer price');
     if (num(fi.qty) <= 0) return toast('Enter the quantity');
     if (!calc(fi).ok) return toast('Price unit and quantity unit do not match');
+    if (fi.discType !== 'none' && num(fi.discValue) <= 0) return toast('Enter the discount amount, or choose "No extra discount"');
+    if (fi.discType === 'pct' && num(fi.discValue) > 100) return toast('Discount % cannot be more than 100');
     let it;
     if (editingId && (it = find(editingId))) {
       Object.assign(it, fi);
@@ -576,20 +629,24 @@
   /* ---------- Cart list ---------- */
   function perText(it) {
     const pu = UNITS[it.perUnit] || { label: it.perUnit };
-    return num(it.perQty) === 1 ? `${money(it.price)}/${pu.label}` : `${money(it.price)} per ${fmtQ(it.perQty)} ${pu.label}`;
+    const p = it.finalPrice != null ? it.finalPrice : it.price;
+    return num(it.perQty) === 1 ? `${money(p)}/${pu.label}` : `${money(p)} per ${fmtQ(it.perQty)} ${pu.label}`;
   }
   function saveText(it) {
     return it.savings > 0 ? ` · Save ${money(it.savings)}` : it.savings < 0 ? ` · ⚠ ${money(-it.savings)} over MRP` : '';
   }
   function itemHTML(it) {
     const u = UNITS[it.qtyUnit] || { label: it.qtyUnit };
-    const mrpTxt = it.mrp > it.price ? ` · MRP <s>${money(it.mrp)}</s>` : '';
+    const finalP = it.finalPrice != null ? it.finalPrice : it.price;
+    const mrpTxt = it.mrp > finalP ? ` · MRP <s>${money(it.mrp)}</s>` : '';
+    const d = discText(it);
+    const dTag = d ? `<span class="tag">${esc(d)}</span>` : '';
     return `<div class="item ${it.status === 'Bought' ? 'bought' : ''}" data-id="${esc(it.id)}">
       <div class="top">
         <div class="name">${esc(it.name)}${isPending(it.id) ? '<span class="dot" title="Saved on phone, waiting to go to Sheet"></span>' : ''}</div>
         <div class="total">${money(it.total)}</div>
       </div>
-      <div class="meta"><span class="per">${perText(it)}</span>${mrpTxt}<span class="save ${it.savings < 0 ? 'over' : ''}">${saveText(it)}</span></div>
+      <div class="meta"><span class="per">${perText(it)}</span>${dTag}${mrpTxt}<span class="save ${it.savings < 0 ? 'over' : ''}">${saveText(it)}</span></div>
       <div class="ctrl">
         <div class="stepper">
           <button type="button" data-act="dec" aria-label="Decrease">−</button>
