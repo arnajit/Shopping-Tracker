@@ -88,6 +88,26 @@
   #lockInput{text-align:center;font-size:28px;letter-spacing:.35em;margin:14px 0 6px}
   .lockmsg{min-height:1.3em;font-size:13px;color:var(--bad);margin:0 0 10px}
   .linkbtn{display:block;width:100%;background:none;border:0;color:var(--brand);font:inherit;font-size:14px;margin-top:12px;cursor:pointer}
+  .btn.scan{background:#fff;color:var(--brand);border:2px dashed var(--brand);margin-bottom:4px}
+  #scanNote{margin:0 0 10px;color:var(--warn)}
+  #cam{position:fixed;inset:0;z-index:120;background:#000}
+  #cam[hidden]{display:none}
+  #camVideo,#camShot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .camframe{position:absolute;left:7%;right:7%;top:16%;bottom:26%;border:3px solid rgba(255,255,255,.9);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none}
+  .camtop{position:absolute;top:max(14px,env(safe-area-inset-top));left:12px;right:12px;text-align:center;color:#fff;font-size:15px;padding:8px 10px;background:rgba(0,0,0,.45);border-radius:12px}
+  .cambar{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:space-around;align-items:center;padding:18px 10px max(24px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.65))}
+  .shutter{width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:rgba(255,255,255,.35);cursor:pointer}
+  .shutter:disabled{opacity:.35}
+  .camside{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:12px;padding:12px 14px;font:inherit;cursor:pointer;min-width:92px}
+  .camside.go{background:#17803f;font-weight:600}
+  .camside:disabled{opacity:.4}
+  .camflip{position:absolute;right:14px;top:calc(max(14px,env(safe-area-inset-top)) + 64px);background:rgba(0,0,0,.45);color:#fff;border:0;border-radius:10px;padding:8px 12px;font:inherit;cursor:pointer}
+  .shots{position:absolute;left:0;right:0;bottom:calc(max(24px,env(safe-area-inset-bottom)) + 104px);display:flex;justify-content:center;gap:8px;padding:0 10px}
+  .shot{position:relative;width:58px;height:58px;border-radius:10px;overflow:hidden;border:2px solid #fff;background:#222}
+  .shot img{width:100%;height:100%;object-fit:cover}
+  .shot button{position:absolute;top:0;right:0;width:22px;height:22px;border:0;border-radius:0 0 0 8px;background:rgba(0,0,0,.7);color:#fff;font-size:13px;line-height:22px;padding:0;cursor:pointer}
+  .flash{animation:flash .25s}
+  @keyframes flash{from{background:rgba(255,255,255,.8)}to{background:transparent}}
   #toast{position:fixed;left:50%;bottom:190px;transform:translateX(-50%);background:#1b2230;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw;text-align:center}
   #toast.show{opacity:.95}
 </style>
@@ -107,6 +127,8 @@
 
   <form class="card" id="itemForm" autocomplete="off">
     <h2 id="formTitle">Add item to cart</h2>
+    <button class="btn scan" type="button" id="scanBtn">📷 Scan price label / pack</button>
+    <div class="hint" id="scanNote"></div>
     <div class="field">
       <label for="fName">Item name</label>
       <input id="fName" placeholder="e.g. Amul Toned Milk" list="pastItems">
@@ -193,6 +215,24 @@
       <input id="sUrl" placeholder="https://script.google.com/macros/s/…/exec">
     </div>
     <div class="field">
+      <label for="sGemKey">Gemini API key (for 📷 scanning labels)</label>
+      <input id="sGemKey" type="password" autocomplete="off" placeholder="AIza…">
+      <div class="hint">Free key from aistudio.google.com → Get API key. Stored only on this phone.</div>
+    </div>
+    <div class="field">
+      <label for="sGemModel">Gemini model</label>
+      <input id="sGemModel" autocomplete="off" placeholder="gemini-flash-lite-latest">
+      <div class="hint">Leave as is: the lightest, cheapest Flash-Lite model.</div>
+    </div>
+    <div class="field">
+      <label for="sScanRes">Scan detail (tokens used per photo)</label>
+      <select id="sScanRes">
+        <option value="auto">Auto: low, and medium only if the price isn't readable (recommended)</option>
+        <option value="low">Low only (fewest tokens)</option>
+        <option value="medium">Medium (reads small print better)</option>
+      </select>
+    </div>
+    <div class="field">
       <label for="sEvery">Save to Google Sheet in the background every</label>
       <select id="sEvery">
         <option value="20">20 seconds</option>
@@ -227,6 +267,20 @@
     </div>
   </div>
 </dialog>
+
+<!-- In-browser camera (photos are never saved to the gallery) -->
+<div id="cam" hidden>
+  <video id="camVideo" autoplay playsinline muted></video>
+  <div class="camframe" id="camFrame"></div>
+  <div class="camtop" id="camMsg"></div>
+  <button type="button" class="camflip" id="camFlip">🔄 Flip</button>
+  <div class="shots" id="camShots"></div>
+  <div class="cambar">
+    <button type="button" class="camside" id="camCancel">Cancel</button>
+    <button type="button" class="shutter" id="camShoot" aria-label="Take photo"></button>
+    <button type="button" class="camside go" id="camRead" disabled>Read ✓</button>
+  </div>
+</div>
 
 <!-- Passcode lock screen -->
 <div id="lock" hidden>
@@ -270,7 +324,7 @@
   const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-  let settings = Object.assign({ url: '', passcode: '', store: 'Reliance', syncEvery: 30 }, load(LS_SETTINGS, {}));
+  let settings = Object.assign({ url: '', passcode: '', store: 'Reliance', syncEvery: 30, geminiKey: '', geminiModel: 'gemini-flash-lite-latest', scanRes: 'auto' }, load(LS_SETTINGS, {}));
   delete settings.key;
 
   // state.items  = what you see in the current trip
@@ -568,6 +622,7 @@
     f.name.value = ''; f.mrp.value = ''; f.price.value = '';
     f.perQty.value = '1'; f.qty.value = '1';
     f.discType.value = 'none'; updateDiscInput();
+    $('#scanNote').textContent = '';
     editingId = null;
     $('#formTitle').textContent = 'Add item to cart';
     $('#submitBtn').textContent = 'Add to cart 🛒';
@@ -804,6 +859,9 @@
   function openSettings() {
     $('#sUrl').value = sheetUrl(); $('#sStore').value = settings.store;
     $('#sEvery').value = String(settings.syncEvery || 30);
+    $('#sGemKey').value = settings.geminiKey || '';
+    $('#sGemModel').value = settings.geminiModel || 'gemini-flash-lite-latest';
+    $('#sScanRes').value = settings.scanRes || 'auto';
     settingsDlg.showModal();
   }
   $('#settingsBtn').addEventListener('click', openSettings);
@@ -815,6 +873,9 @@
     settings.url = url === SCRIPT_URL ? '' : url;
     settings.store = $('#sStore').value.trim() || 'Reliance';
     settings.syncEvery = num($('#sEvery').value) || 30;
+    settings.geminiKey = $('#sGemKey').value.trim();
+    settings.geminiModel = $('#sGemModel').value.trim() || 'gemini-flash-lite-latest';
+    settings.scanRes = $('#sScanRes').value || 'auto';
     if (urlChanged) settings.passcode = '';          // new sheet → ask for its passcode
     store(LS_SETTINGS, settings);
     nextSyncAt = 0;
@@ -861,6 +922,256 @@
   });
   $('#lockSettings').addEventListener('click', () => { hideLock(); openSettings(); });
   $('#lockSkip').addEventListener('click', () => { hideLock(); render(); });
+
+  /* ---------- 📷 Camera + Gemini label reader ----------
+     The camera opens inside the page. Photos stay only in memory, are sent to
+     Gemini to read, then thrown away. Nothing is saved to the gallery.
+
+     Token saving:
+       • each photo is cropped to the white box and shrunk to max 768 px
+       • Gemini is asked to view photos at LOW detail (~280 tokens each instead of ~1120)
+       • all photos go in ONE request, with a short prompt and a small JSON answer
+       • "Auto" retries at MEDIUM detail only if the price couldn't be read */
+  const GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+  const MAX_SHOTS = 4, MAX_SIDE = 768;
+  let workingModel = '';
+  let noMediaRes = false;          // set if a model doesn't accept the detail setting
+  let camStream = null, facing = 'environment', reading = false;
+  let shots = [];                  // in-memory JPEGs (data URLs) for the current scan
+
+  const SCAN_PROMPT = `Photos of ONE product in an Indian supermarket (pack, shelf tag or price label; combine all photos).
+Return:
+name: brand + product + pack size, e.g. "Tata Salt 1 kg", or "Tomato" for loose items.
+mrp: printed MRP. offerPrice: lower selling price if written (Our/Smart/Offer/Deal price), else null.
+discountType/discountValue: only an extra discount whose final price is NOT written: "2% off" -> pct 2, "Save Rs 10" -> amt 10. If the discounted price is written, use offerPrice and "none". Never count a discount twice.
+priceForQty/priceForUnit: packaged item -> 1 pc; loose "Rs 48/kg" -> 1 kg; "per 250 g" -> 250 g.
+note: short note on anything not applied (e.g. "Buy 1 Get 1"), else null.
+Numbers only. Use null for anything not visible; never guess.`;
+
+  const SCAN_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+      name: { type: 'STRING' },
+      mrp: { type: 'NUMBER', nullable: true },
+      offerPrice: { type: 'NUMBER', nullable: true },
+      discountType: { type: 'STRING', enum: ['none', 'pct', 'amt'] },
+      discountValue: { type: 'NUMBER', nullable: true },
+      priceForQty: { type: 'NUMBER', nullable: true },
+      priceForUnit: { type: 'STRING', enum: ['g', 'kg', 'ml', 'L', 'pc', 'dozen', 'pack'], nullable: true },
+      note: { type: 'STRING', nullable: true }
+    },
+    required: ['name', 'discountType']
+  };
+
+  const setCamMsg = t => { $('#camMsg').textContent = t; };
+  const camHint = () => shots.length
+    ? `${shots.length} photo${shots.length > 1 ? 's' : ''} taken. Add another angle (up to ${MAX_SHOTS}) or tap Read ✓`
+    : 'Fit the price tag or pack in the box and tap the button. You can take up to 4 photos (e.g. pack front + shelf tag).';
+
+  async function openCamera() {
+    if (!settings.geminiKey) { toast('Add your free Gemini API key in Settings first'); openSettings(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Camera is not supported in this browser'); return; }
+    shots = []; reading = false;
+    renderShots();
+    $('#cam').hidden = false;
+    setCamMsg(camHint());
+    await startStream();
+  }
+  async function startStream() {
+    stopStream();
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
+      });
+      const v = $('#camVideo');
+      v.srcObject = camStream;
+      await v.play().catch(() => {});
+      $('#camShoot').disabled = shots.length >= MAX_SHOTS;
+    } catch (err) {
+      $('#camShoot').disabled = true;
+      setCamMsg(err.name === 'NotAllowedError'
+        ? 'Camera permission was blocked. Allow camera for this site in your browser settings, then try again.'
+        : 'Could not open the camera: ' + err.message);
+    }
+  }
+  function stopStream() {
+    if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  }
+  function closeCamera() {
+    stopStream();
+    reading = false;
+    shots = [];
+    renderShots();
+    $('#camVideo').srcObject = null;
+    $('#cam').hidden = true;
+  }
+
+  function renderShots() {
+    $('#camShots').innerHTML = shots.map((src, i) =>
+      `<div class="shot"><img src="${src}" alt="Photo ${i + 1}"><button type="button" data-i="${i}" aria-label="Remove photo">✕</button></div>`).join('');
+    $('#camRead').disabled = !shots.length || reading;
+    $('#camRead').textContent = shots.length > 1 ? `Read ${shots.length} ✓` : 'Read ✓';
+    $('#camShoot').disabled = reading || shots.length >= MAX_SHOTS || !camStream;
+  }
+  $('#camShots').addEventListener('click', e => {
+    const b = e.target.closest('button[data-i]');
+    if (!b || reading) return;
+    shots.splice(Number(b.dataset.i), 1);
+    renderShots(); setCamMsg(camHint());
+  });
+
+  // Crop the video frame to the white box and shrink it (fewer pixels = fewer tokens)
+  function grabFrame() {
+    const v = $('#camVideo');
+    const vw = v.videoWidth, vh = v.videoHeight;
+    const vr = v.getBoundingClientRect(), fr = $('#camFrame').getBoundingClientRect();
+    const sc = Math.max(vr.width / vw, vr.height / vh);               // object-fit: cover
+    const ox = vr.left + (vr.width - vw * sc) / 2, oy = vr.top + (vr.height - vh * sc) / 2;
+    let sx = Math.max(0, (fr.left - ox) / sc), sy = Math.max(0, (fr.top - oy) / sc);
+    let sw = Math.min(vw - sx, fr.width / sc), sh = Math.min(vh - sy, fr.height / sc);
+    if (!(sw > 10 && sh > 10)) { sx = 0; sy = 0; sw = vw; sh = vh; }
+    const k = Math.min(1, MAX_SIDE / Math.max(sw, sh));
+    const c = document.createElement('canvas');
+    c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+    c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/jpeg', 0.8);
+    c.width = c.height = 0;
+    return url;
+  }
+
+  $('#scanBtn').addEventListener('click', openCamera);
+  $('#camCancel').addEventListener('click', closeCamera);
+  $('#camFlip').addEventListener('click', () => {
+    if (reading) return;
+    facing = facing === 'environment' ? 'user' : 'environment';
+    startStream();
+  });
+  $('#camShoot').addEventListener('click', () => {
+    const v = $('#camVideo');
+    if (reading || !v.videoWidth || shots.length >= MAX_SHOTS) return;
+    shots.push(grabFrame());
+    const fr = $('#camFrame'); fr.classList.remove('flash'); void fr.offsetWidth; fr.classList.add('flash');
+    renderShots();
+    setCamMsg(camHint());
+  });
+  $('#camRead').addEventListener('click', async () => {
+    if (reading || !shots.length) return;
+    reading = true;
+    renderShots();
+    const n = shots.length;
+    setCamMsg(`Reading ${n} photo${n > 1 ? 's' : ''}… ⏳`);
+    try {
+      const imgs = shots.map(u => u.split(',')[1]);
+      const mode = settings.scanRes || 'auto';
+      let r = await readLabel(imgs, mode === 'medium' ? 'MEDIA_RESOLUTION_MEDIUM' : 'MEDIA_RESOLUTION_LOW');
+      let tokens = r.tokens;
+      if (mode === 'auto' && !(num(r.info.mrp) > 0 || num(r.info.offerPrice) > 0)) {
+        setCamMsg('Price not clear, looking closer… ⏳');
+        const r2 = await readLabel(imgs, 'MEDIA_RESOLUTION_MEDIUM');
+        tokens += r2.tokens;
+        if (num(r2.info.mrp) > 0 || num(r2.info.offerPrice) > 0) r = r2;
+      }
+      closeCamera();
+      fillFromScan(r.info, n, tokens);
+    } catch (err) {
+      reading = false;
+      if (!camStream) await startStream();
+      renderShots();
+      setCamMsg('⚠ ' + err.message + ' Tap Read ✓ to try again.');
+    }
+  });
+
+  async function readLabel(images, mediaRes) {
+    if (!navigator.onLine) throw new Error('No internet. Scanning needs internet; you can type the details instead.');
+    const models = [workingModel, settings.geminiModel, ...GEMINI_MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
+    let lastErr;
+    for (const model of models) {
+      try {
+        let out;
+        try {
+          out = await callGemini(model, images, noMediaRes ? null : mediaRes);
+        } catch (err) {
+          if (!err.mediaResUnsupported) throw err;
+          noMediaRes = true;                              // older model: send without the detail setting
+          out = await callGemini(model, images, null);
+        }
+        workingModel = model;
+        return out;
+      } catch (err) {
+        lastErr = err;
+        if (!err.tryNext) throw err;     // only move to the next model if this one isn't available
+      }
+    }
+    throw lastErr;
+  }
+
+  async function callGemini(model, images, mediaRes) {
+    const generationConfig = {
+      temperature: 0, maxOutputTokens: 1024,
+      responseMimeType: 'application/json', responseSchema: SCAN_SCHEMA
+    };
+    if (mediaRes) generationConfig.mediaResolution = mediaRes;
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.geminiKey },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [
+          ...images.map(data => ({ inline_data: { mime_type: 'image/jpeg', data } })),
+          { text: SCAN_PROMPT }
+        ] }],
+        generationConfig
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = (data.error && data.error.message) || ('HTTP ' + res.status);
+      const badKey = /api key|API_KEY/i.test(msg);
+      const err = new Error(
+        badKey ? 'Gemini API key is not valid. Check it in Settings.'
+        : res.status === 429 ? 'Free Gemini limit reached for now. Wait a minute and try again.'
+        : msg);
+      err.mediaResUnsupported = res.status === 400 && /media_?resolution/i.test(msg);
+      err.tryNext = !badKey && !err.mediaResUnsupported &&
+        (res.status === 404 || (res.status === 400 && /model|not found|not supported/i.test(msg)) || (res.status === 429 && /limit:\s*0\b/.test(msg)));
+      throw err;
+    }
+    const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+    const text = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+    if (!text) throw new Error('Could not read the label. Try again closer, with good light.');
+    let info;
+    try { info = JSON.parse(text); }
+    catch (e) { throw new Error('Could not understand the label. Try again.'); }
+    const tokens = (data.usageMetadata && data.usageMetadata.totalTokenCount) || 0;
+    return { info, tokens };
+  }
+
+  function fillFromScan(j, photos, tokens) {
+    j = j || {};
+    if (j.name) f.name.value = String(j.name).trim();
+    const mrp = num(j.mrp), offer = num(j.offerPrice);
+    f.mrp.value = mrp > 0 ? fmtQ(mrp) : '';
+    f.price.value = offer > 0 && offer !== mrp ? fmtQ(offer) : '';
+    const unit = UNITS[j.priceForUnit] ? j.priceForUnit : 'pc';
+    f.perQty.value = num(j.priceForQty) > 0 ? fmtQ(j.priceForQty) : '1';
+    fillUnits(f.perUnit, null, unit);
+    f.qty.value = unit === 'pc' || unit === 'pack' || unit === 'dozen' ? '1' : f.perQty.value;
+    syncQtyUnits(unit);
+    const dt = (j.discountType === 'pct' || j.discountType === 'amt') && num(j.discountValue) > 0 ? j.discountType : 'none';
+    f.discType.value = dt; updateDiscInput();
+    if (dt !== 'none') f.discValue.value = fmtQ(j.discountValue);
+    updatePreview();
+    const bits = [];
+    if (!(mrp > 0 || offer > 0)) bits.push('Price not found, please type it.');
+    if (j.note) bits.push(j.note);
+    bits.push(`(${photos} photo${photos > 1 ? 's' : ''}${tokens ? ` · ${tokens} tokens` : ''})`);
+    $('#scanNote').textContent = 'ℹ ' + bits.join(' ');
+    toast('Filled from photo ✓ Check it, set the quantity, then tap Add');
+    f.qty.focus(); f.qty.select();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && !$('#cam').hidden) closeCamera();   // release the camera
+  });
 
   /* ---------- Start ---------- */
   fillUnits(f.perUnit, null, 'pc');
