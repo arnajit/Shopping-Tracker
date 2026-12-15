@@ -67,6 +67,7 @@
   .tfoot{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:10px}
   #syncStatus{font-size:12px;color:var(--muted);cursor:pointer}
   #syncStatus.err{color:var(--bad)}
+  #syncStatus.warn{color:var(--warn)}
   #finishBtn{border:0;background:var(--good);color:#fff;border-radius:10px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer}
   dialog{border:0;border-radius:16px;padding:0;width:min(520px,94vw);max-height:88vh}
   dialog::backdrop{background:rgba(10,20,40,.45)}
@@ -176,6 +177,16 @@
       <input id="sUrl" placeholder="https://script.google.com/macros/s/…/exec">
     </div>
     <div class="field">
+      <label for="sEvery">Save to Google Sheet in the background every</label>
+      <select id="sEvery">
+        <option value="20">20 seconds</option>
+        <option value="30">30 seconds</option>
+        <option value="60">1 minute</option>
+        <option value="120">2 minutes</option>
+      </select>
+      <div class="hint">Changes are kept on your phone first and sent together when you have internet.</div>
+    </div>
+    <div class="field">
       <label for="sStore">Store name (used for trip names)</label>
       <input id="sStore" placeholder="Reliance Smart">
     </div>
@@ -225,7 +236,7 @@
      Paste your Apps Script Web App URL (ends with /exec) between the quotes.
      Then on any phone you only need to type the passcode.
      (Leave it empty to paste the link in the app's Settings instead.) */
-  const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxWbNNOLtzTtx0Hu-JpiXHKbSYaSbSBl54iESSZ_xbJg8R3NFIcCPGFuhffLGF173VJ/exec';
+  const SCRIPT_URL = '';
 
   /* ---------- Units (must match Code.gs) ---------- */
   const UNITS = {
@@ -238,16 +249,26 @@
     pack:  { group: 'pack',   f: 1,    label: 'pack',  step: 1 }
   };
 
-  /* ---------- Storage ---------- */
+  /* ---------- Storage (everything is kept on the phone first) ---------- */
   const LS_SETTINGS = 'sct_settings', LS_STATE = 'sct_state', LS_NAMES = 'sct_names';
   const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-  let settings = Object.assign({ url: '', passcode: '', store: 'Reliance' }, load(LS_SETTINGS, {}));
+  let settings = Object.assign({ url: '', passcode: '', store: 'Reliance', syncEvery: 30 }, load(LS_SETTINGS, {}));
   delete settings.key;
+
+  // state.items  = what you see in the current trip
+  // state.outbox = changes waiting to be sent to the Google Sheet
   let state = load(LS_STATE, null);
-  if (!state || !state.trip) state = { trip: newTripName(), items: [], pendingDeletes: [] };
-  state.pendingDeletes = state.pendingDeletes || [];
+  if (!state || !state.trip) state = { trip: newTripName(), items: [] };
+  state.items = state.items || [];
+  state.outbox = state.outbox || { upserts: {}, deletes: [] };
+  // upgrade from the older version of the app
+  if (state.pendingDeletes) { state.outbox.deletes.push(...state.pendingDeletes); delete state.pendingDeletes; }
+  state.items.forEach(i => {
+    if (i.synced === false && !state.outbox.upserts[i.id]) state.outbox.upserts[i.id] = Object.assign(cleanItem(i), { _v: i._v || 1 });
+    delete i.synced;
+  });
   let pastNames = load(LS_NAMES, []);
   const save = () => store(LS_STATE, state);
 
@@ -263,12 +284,21 @@
   const find = id => state.items.find(i => i.id === id);
   const sheetUrl = () => settings.url || SCRIPT_URL;
   const connected = () => !!(sheetUrl() && settings.passcode);
+  const syncEveryMs = () => Math.max(10, num(settings.syncEvery) || 30) * 1000;
+  const isPending = id => !!state.outbox.upserts[id];
+  const pendingCount = () => Object.keys(state.outbox.upserts).length + state.outbox.deletes.length;
+  const timeText = t => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
   function newTripName() {
     const d = new Date();
     const date = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
     const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
     return `${(settings && settings.store) || 'Reliance'} - ${date}, ${time}`;
+  }
+
+  function cleanItem(it) {
+    const { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status } = it;
+    return { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status };
   }
 
   let toastTimer;
@@ -304,12 +334,14 @@
   /* ---------- Google Sheets API (Apps Script) ---------- */
   let lastError = '';
   async function api(payload, opts) {
-    const url = (opts && opts.url) || sheetUrl();
-    const passcode = (opts && opts.passcode) || settings.passcode;
+    opts = opts || {};
+    const url = opts.url || sheetUrl();
+    const passcode = opts.passcode || settings.passcode;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // plain text avoids CORS pre-flight
-      body: JSON.stringify(Object.assign({}, payload, { passcode }))
+      body: JSON.stringify(Object.assign({}, payload, { passcode })),
+      keepalive: !!opts.keepalive
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
@@ -317,7 +349,7 @@
     try { data = JSON.parse(text); }
     catch (e) { throw new Error('Unexpected reply. Check the URL ends with /exec and access is set to "Anyone".'); }
     if (!data.ok) {
-      if (data.code === 'BAD_PASSCODE' && !(opts && opts.passcode)) {
+      if (data.code === 'BAD_PASSCODE' && !opts.passcode) {
         settings.passcode = ''; store(LS_SETTINGS, settings);   // saved passcode no longer valid
         showLock('Passcode changed. Please enter the new one.');
       }
@@ -326,96 +358,124 @@
     return data;
   }
 
-  // All writes go through one queue so they reach the sheet in order.
-  let queue = Promise.resolve();
-  function enqueue(fn) {
-    queue = queue.then(fn).then(() => { lastError = ''; }).catch(err => { lastError = err.message; console.warn(err); }).finally(updateSyncStatus);
-    return queue;
+  /* ---------- Background sync ----------
+     Every change goes into the outbox on the phone. A timer sends the whole
+     outbox to the sheet in ONE request every 20s / 30s / 1 min (Settings),
+     only when there is internet. If it fails, it simply tries again next time. */
+  let syncing = false;
+  let nextSyncAt = 0;
+
+  function scheduleSync() {
+    if (nextSyncAt <= Date.now()) nextSyncAt = Date.now() + syncEveryMs();
   }
 
-  const timers = {};
+  // Record a change locally (no network call here)
   function touch(it) {
     it._v = (it._v || 0) + 1;
-    it.synced = false;
+    state.outbox.upserts[it.id] = Object.assign(cleanItem(it), { _v: it._v });
     save();
-    clearTimeout(timers[it.id]);
-    timers[it.id] = setTimeout(() => { delete timers[it.id]; enqueue(() => pushItem(it.id)); }, 700);
+    scheduleSync();
     updateSyncStatus();
   }
 
-  function cleanItem(it) {
-    const { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status } = it;
-    return { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status };
-  }
-
-  async function pushItem(id) {
-    const it = find(id);
-    if (!it || it.synced || !connected()) return;
-    const v = it._v;
-    await api({ action: 'upsert', item: cleanItem(it) });
-    if (it._v === v) it.synced = true;
-    save();
-    refreshDots();
-  }
-
-  async function pushDeletes() {
-    if (!connected()) return;
-    while (state.pendingDeletes.length) {
-      await api({ action: 'delete', id: state.pendingDeletes[0] });
-      state.pendingDeletes.shift();
-      save();
-    }
-  }
-
-  function syncAll() {
-    return enqueue(async () => {
-      await pushDeletes();
-      for (const it of state.items.filter(i => !i.synced)) await pushItem(it.id);
-    });
-  }
-
-  async function loadTrip(trip) {
-    if (state.trip !== trip) {
-      state = { trip, items: [], pendingDeletes: state.pendingDeletes || [] };
-      save(); render();
-    }
-    if (!connected()) return;
-    setStatus('Loading from Sheet…');
+  async function syncNow(opts) {
+    if (syncing || !connected() || !pendingCount()) return;
+    if (!navigator.onLine) { updateSyncStatus(); return; }
+    syncing = true; updateSyncStatus();
+    const sent = Object.values(state.outbox.upserts).map(u => ({ id: u.id, v: u._v, item: cleanItem(u) }));
+    const sentDeletes = state.outbox.deletes.slice();
     try {
-      await queue;
-      const { items } = await api({ action: 'list', trip });
-      if (state.trip !== trip) return;
-      const localUnsynced = new Map(state.items.filter(i => !i.synced).map(i => [i.id, i]));
-      const dels = new Set(state.pendingDeletes);
-      const fromSheet = items.filter(i => !dels.has(i.id) && !localUnsynced.has(i.id)).map(i => Object.assign(i, { synced: true, _v: 0 }));
-      state.items = [...localUnsynced.values(), ...fromSheet].sort((a, b) => (a.addedOn < b.addedOn ? 1 : -1));
+      const res = await api({ action: 'sync', upserts: sent.map(s => s.item), deletes: sentDeletes }, opts);
+      // Remove what was sent, unless it was changed again while sending
+      sent.forEach(s => { const cur = state.outbox.upserts[s.id]; if (cur && cur._v === s.v) delete state.outbox.upserts[s.id]; });
+      state.outbox.deletes = state.outbox.deletes.filter(id => !sentDeletes.includes(id));
+      state.lastSync = Date.now();
       lastError = '';
-      save(); render();
-      syncAll();
+      if (res.errors && res.errors.length) toast(`${res.errors.length} item(s) could not be saved: ${res.errors[0].error}`);
+      save();
     } catch (err) {
       lastError = err.message;
-      toast('Could not load from Sheet: ' + err.message);
+      console.warn('Sync failed, will retry:', err);
+    } finally {
+      syncing = false;
+      if (pendingCount()) nextSyncAt = Date.now() + syncEveryMs();
+      refreshDots();
       updateSyncStatus();
     }
   }
 
-  /* ---------- Status ---------- */
-  function setStatus(text, isErr) {
+  // The 1-second heartbeat: runs the background sync when it's due and keeps the status line fresh
+  setInterval(() => {
+    if (connected() && pendingCount() && !syncing && navigator.onLine) {
+      if (!nextSyncAt) scheduleSync();
+      if (Date.now() >= nextSyncAt) syncNow();
+    }
+    updateSyncStatus();
+  }, 1000);
+
+  // Back online → send waiting changes a few seconds later
+  window.addEventListener('online', () => { nextSyncAt = Date.now() + 3000; updateSyncStatus(); });
+  window.addEventListener('offline', updateSyncStatus);
+  // App closed / switched away → try to send what's waiting
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') syncNow({ keepalive: true });
+  });
+
+  // Put pending local changes on top of what came from the sheet
+  function mergeOutbox() {
+    const dels = new Set(state.outbox.deletes);
+    const map = new Map(state.items.filter(i => !dels.has(i.id)).map(i => [i.id, i]));
+    Object.values(state.outbox.upserts).forEach(u => {
+      if (u.trip !== state.trip) return;
+      const it = Object.assign({}, map.get(u.id) || {}, cleanItem(u), { _v: u._v });
+      applyCalc(it);
+      map.set(u.id, it);
+    });
+    state.items = [...map.values()].sort((a, b) => (a.addedOn < b.addedOn ? 1 : -1));
+  }
+
+  async function loadTrip(trip) {
+    if (state.trip !== trip) { state.trip = trip; state.items = []; }
+    mergeOutbox(); save(); render();
+    if (!connected() || !navigator.onLine) return;
+    setStatus('Loading from Sheet…');
+    try {
+      await syncNow();
+      const { items } = await api({ action: 'list', trip });
+      if (state.trip !== trip) return;
+      state.items = items;
+      mergeOutbox();
+      lastError = '';
+      save(); render();
+    } catch (err) {
+      lastError = err.message;
+      toast('Could not load from Sheet. Showing what is on your phone.');
+      updateSyncStatus();
+    }
+  }
+
+  /* ---------- Status line ---------- */
+  function setStatus(text, cls) {
     const s = $('#syncStatus');
-    s.textContent = text; s.classList.toggle('err', !!isErr);
+    if (s.textContent !== text) s.textContent = text;
+    s.className = cls || '';
   }
   function updateSyncStatus() {
-    if (!connected()) return setStatus(sheetUrl() ? '🔒 Locked · saved on this phone only' : '📱 Saved on this phone only');
-    const pending = state.items.filter(i => !i.synced).length + state.pendingDeletes.length;
-    if (pending && lastError) return setStatus(`⚠ ${pending} not saved to Sheet · tap to retry`, true);
-    if (pending) return setStatus('Saving to Sheet…');
-    setStatus('✓ Saved to Google Sheet');
+    const n = pendingCount();
+    const ch = n === 1 ? 'change' : 'changes';
+    if (!sheetUrl()) return setStatus('📱 Saved on this phone only');
+    if (!settings.passcode) return setStatus('🔒 Locked · saved on this phone only', 'warn');
+    if (syncing) return setStatus(`⏳ Saving ${n} ${ch} to Sheet…`);
+    if (!n) return setStatus(state.lastSync ? `✓ All saved to Sheet · ${timeText(state.lastSync)}` : '✓ All saved to Sheet');
+    if (!navigator.onLine) return setStatus(`📴 No internet · ${n} ${ch} kept on phone`, 'warn');
+    const secs = Math.max(0, Math.ceil((nextSyncAt - Date.now()) / 1000));
+    if (lastError) return setStatus(`⚠ ${n} ${ch} waiting · retry in ${secs}s (tap to retry now)`, 'err');
+    return setStatus(`🕒 ${n} ${ch} on phone · saving in ${secs}s`);
   }
   function refreshDots() {
     document.querySelectorAll('.item').forEach(card => {
-      const it = find(card.dataset.id);
       const dot = card.querySelector('.dot');
-      if (dot && it && it.synced) dot.remove();
+      if (dot && !isPending(card.dataset.id)) dot.remove();
     });
   }
 
@@ -526,7 +586,7 @@
     const mrpTxt = it.mrp > it.price ? ` · MRP <s>${money(it.mrp)}</s>` : '';
     return `<div class="item ${it.status === 'Bought' ? 'bought' : ''}" data-id="${esc(it.id)}">
       <div class="top">
-        <div class="name">${esc(it.name)}${it.synced ? '' : '<span class="dot" title="Not saved to Sheet yet"></span>'}</div>
+        <div class="name">${esc(it.name)}${isPending(it.id) ? '<span class="dot" title="Saved on phone, waiting to go to Sheet"></span>' : ''}</div>
         <div class="total">${money(it.total)}</div>
       </div>
       <div class="meta"><span class="per">${perText(it)}</span>${mrpTxt}<span class="save ${it.savings < 0 ? 'over' : ''}">${saveText(it)}</span></div>
@@ -544,11 +604,10 @@
   }
 
   function removeItem(id) {
-    clearTimeout(timers[id]); delete timers[id];
     state.items = state.items.filter(i => i.id !== id);
-    state.pendingDeletes.push(id);
-    save(); render();
-    enqueue(pushDeletes);
+    delete state.outbox.upserts[id];
+    if (!state.outbox.deletes.includes(id)) state.outbox.deletes.push(id);
+    save(); scheduleSync(); render();
   }
 
   $('#list').addEventListener('click', e => {
@@ -611,32 +670,30 @@
     updateSyncStatus();
   }
 
-  $('#syncStatus').addEventListener('click', () => {
+  // Tap the status line to send waiting changes right now
+  $('#syncStatus').addEventListener('click', async () => {
     if (!connected()) return sheetUrl() ? showLock() : openSettings();
-    toast('Syncing…'); syncAll().then(() => toast(lastError ? 'Still not saved: ' + lastError : 'All saved ✓'));
+    if (!pendingCount()) return toast('Everything is already saved ✓');
+    if (!navigator.onLine) return toast('No internet. Changes are safe on your phone.');
+    await syncNow();
+    toast(lastError ? 'Not saved yet: ' + lastError : 'All saved ✓');
   });
 
-  /* ---------- Finish trip ---------- */
-  $('#finishBtn').addEventListener('click', async () => {
+  /* ---------- Finish trip (works offline too) ---------- */
+  $('#finishBtn').addEventListener('click', () => {
     if (!state.items.length) return toast('Cart is empty');
     const t = totals();
     const note = connected()
-      ? 'Items will be marked "Bought" in your Google Sheet and a new trip will start.'
-      : 'You are not connected to Google Sheets, so this trip will be cleared from the phone.';
+      ? 'Items will be marked "Bought". They are kept on your phone and sent to the Google Sheet in the background.'
+      : sheetUrl()
+        ? 'The app is locked. The trip stays on your phone and is sent to the sheet after you unlock.'
+        : 'You are not connected to Google Sheets, so this trip will be cleared from the phone.';
     if (!confirm(`Finish this trip?\n\nItems: ${t.count}\nTotal to pay: ${money(t.pay)}\nYou saved: ${money(t.save)}\n\n${note}`)) return;
-    if (connected()) {
-      state.items.forEach(i => { i.status = 'Bought'; i._v = (i._v || 0) + 1; i.synced = false; });
-      Object.keys(timers).forEach(k => { clearTimeout(timers[k]); delete timers[k]; });
-      save(); render();
-      setStatus('Saving trip…');
-      await syncAll();
-      if (state.items.some(i => !i.synced)) {
-        return toast('Could not save to Sheet. Check internet and tap Finish again.');
-      }
-    }
-    state = { trip: newTripName(), items: [], pendingDeletes: state.pendingDeletes };
+    if (sheetUrl()) state.items.forEach(i => { i.status = 'Bought'; touch(i); });
+    state.trip = newTripName();
+    state.items = [];
     save(); resetForm(); render();
-    toast('Trip saved ✓ New trip started');
+    toast('Trip finished ✓ New trip started');
   });
 
   /* ---------- Trips dialog ---------- */
@@ -656,11 +713,16 @@
     list.innerHTML = `<div class="trip-row current"><div><b>${esc(state.trip)}</b><small>Current · ${state.items.length} items · ${money(totals().pay)}</small></div></div>`;
     tripsDlg.showModal();
     if (!connected()) {
-      list.insertAdjacentHTML('beforeend', '<p class="hint">Connect Google Sheets in Settings to see past trips.</p>');
+      list.insertAdjacentHTML('beforeend', '<p class="hint">Connect Google Sheets to see past trips.</p>');
+      return;
+    }
+    if (!navigator.onLine) {
+      list.insertAdjacentHTML('beforeend', '<p class="hint">No internet. Past trips will show when you are back online.</p>');
       return;
     }
     list.insertAdjacentHTML('beforeend', '<p class="hint" id="tripsLoading">Loading past trips…</p>');
     try {
+      await syncNow();
       const { trips } = await api({ action: 'trips' });
       const others = trips.filter(t => t.trip !== state.trip);
       $('#tripsLoading').remove();
@@ -684,6 +746,7 @@
   const settingsDlg = $('#settingsDlg');
   function openSettings() {
     $('#sUrl').value = sheetUrl(); $('#sStore').value = settings.store;
+    $('#sEvery').value = String(settings.syncEvery || 30);
     settingsDlg.showModal();
   }
   $('#settingsBtn').addEventListener('click', openSettings);
@@ -694,8 +757,10 @@
     const urlChanged = url !== sheetUrl();
     settings.url = url === SCRIPT_URL ? '' : url;
     settings.store = $('#sStore').value.trim() || 'Reliance';
+    settings.syncEvery = num($('#sEvery').value) || 30;
     if (urlChanged) settings.passcode = '';          // new sheet → ask for its passcode
     store(LS_SETTINGS, settings);
+    nextSyncAt = 0;
     settingsDlg.close();
     render();
     if (sheetUrl() && !settings.passcode) showLock();
@@ -720,6 +785,7 @@
     const code = $('#lockInput').value.trim();
     if (!code) return;
     if (!sheetUrl()) { hideLock(); openSettings(); return; }
+    if (!navigator.onLine) { $('#lockMsg').textContent = 'No internet. Connect once to check the passcode.'; return; }
     const btn = $('#unlockBtn');
     btn.disabled = true; $('#lockMsg').textContent = 'Checking…';
     try {
@@ -728,7 +794,7 @@
       hideLock();
       toast('Unlocked ✓');
       render();
-      loadTrip(state.trip);        // also uploads anything added while locked
+      loadTrip(state.trip);        // also sends anything added while locked
     } catch (err) {
       $('#lockMsg').textContent = err.message;
       $('#lockInput').select();
@@ -748,7 +814,6 @@
   if (connected()) loadTrip(state.trip);
   else if (sheetUrl()) showLock();
   else if (!state.items.length) setTimeout(openSettings, 400);
-  window.addEventListener('online', () => { if (connected()) syncAll(); });
 })();
 </script>
 </body>
