@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b5394">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Shopping Cart Tracker</title>
+<style>
+  :root{
+    --bg:#f3f5f9; --card:#fff; --ink:#1b2230; --muted:#677084; --line:#e2e6ee;
+    --brand:#0b5394; --brand2:#e7effa; --good:#17803f; --bad:#c62828; --warn:#a85d00;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:170px;-webkit-tap-highlight-color:transparent}
+  header{position:sticky;top:0;z-index:10;background:var(--brand);color:#fff;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:8px}
+  header .trip{flex:1;min-width:0;cursor:pointer}
+  header .trip small{display:block;opacity:.75;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+  header .trip b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px}
+  .hbtn{background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:10px;padding:9px 11px;font-size:14px;cursor:pointer;white-space:nowrap}
+  main{max-width:640px;margin:0 auto;padding:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .card h2{font-size:15px;margin:0 0 10px}
+  label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
+  input,select{width:100%;font:inherit;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);min-width:0}
+  input:focus,select:focus{outline:2px solid var(--brand);outline-offset:-1px}
+  .field{margin-bottom:10px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .qty{display:grid;grid-template-columns:1fr 92px;gap:6px}
+  .hint{font-size:11px;color:var(--muted);margin-top:3px}
+  .preview{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--brand2);border-radius:10px;padding:10px 12px;margin:2px 0 12px;font-size:13px}
+  .preview b{font-size:19px}
+  .preview .s{color:var(--good)} .preview .s.over{color:var(--bad)}
+  .btn{width:100%;border:0;border-radius:12px;padding:13px;font:inherit;font-weight:600;font-size:16px;cursor:pointer;background:var(--brand);color:#fff}
+  .btn.light{background:var(--brand2);color:var(--brand)}
+  .btn:disabled{opacity:.5}
+  .row{display:flex;gap:8px}
+  .banner{background:#fff6e5;border:1px solid #f3d9a6;color:var(--warn);border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:12px;cursor:pointer}
+  .list-head{display:flex;justify-content:space-between;align-items:center;margin:16px 2px 8px}
+  .list-head h2{margin:0;font-size:15px}
+  .list-head span{font-size:12px;color:var(--muted)}
+  .empty{text-align:center;color:var(--muted);padding:28px 10px;font-size:14px}
+  .item{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:8px}
+  .item.bought{opacity:.65}
+  .item .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+  .item .name{font-weight:600;word-break:break-word}
+  .item .total{font-weight:700;font-size:17px;white-space:nowrap}
+  .item .meta{font-size:12.5px;color:var(--muted);margin:3px 0 9px}
+  .item .meta s{opacity:.8}
+  .item .meta .save{color:var(--good)} .item .meta .save.over{color:var(--bad)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warn);margin-left:4px;vertical-align:middle}
+  .ctrl{display:flex;gap:6px;align-items:center}
+  .stepper{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden;flex:1;max-width:220px}
+  .stepper button{border:0;background:var(--brand2);color:var(--brand);font-size:20px;width:42px;height:40px;cursor:pointer}
+  .stepper input{border:0;border-radius:0;text-align:center;padding:8px 2px;width:100%}
+  .stepper .unit{font-size:13px;color:var(--muted);padding-right:8px}
+  .ghost{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 10px;font:inherit;font-size:13px;cursor:pointer;color:var(--ink)}
+  .ghost.red{color:var(--bad)}
+  #totals{position:fixed;left:0;right:0;bottom:0;z-index:10;background:#fff;border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(0,0,0,.06);padding:10px 14px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  #totals .in{max-width:640px;margin:0 auto}
+  .tgrid{display:grid;grid-template-columns:auto auto auto 1fr;gap:14px;align-items:end}
+  .tgrid small{display:block;font-size:11px;color:var(--muted)}
+  .tgrid b{font-size:14px}
+  .tgrid .pay{text-align:right} .tgrid .pay b{font-size:24px;color:var(--brand)}
+  .good{color:var(--good)}
+  .tfoot{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:10px}
+  #syncStatus{font-size:12px;color:var(--muted);cursor:pointer}
+  #syncStatus.err{color:var(--bad)}
+  #finishBtn{border:0;background:var(--good);color:#fff;border-radius:10px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer}
+  dialog{border:0;border-radius:16px;padding:0;width:min(520px,94vw);max-height:88vh}
+  dialog::backdrop{background:rgba(10,20,40,.45)}
+  .dlg{padding:16px}
+  .dlg h3{margin:0 0 12px}
+  .trip-row{display:flex;justify-content:space-between;gap:10px;padding:11px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+  .trip-row small{color:var(--muted);display:block}
+  .trip-row.current{background:var(--brand2);border-radius:8px;padding-left:8px;padding-right:8px}
+  #lock{position:fixed;inset:0;z-index:100;background:var(--brand);display:flex;align-items:center;justify-content:center;padding:20px}
+  #lock[hidden]{display:none}
+  .lockbox{background:#fff;border-radius:18px;padding:26px 22px;width:min(360px,100%);text-align:center}
+  .lockbox .icon{font-size:40px}
+  .lockbox h2{margin:6px 0 4px}
+  #lockInput{text-align:center;font-size:28px;letter-spacing:.35em;margin:14px 0 6px}
+  .lockmsg{min-height:1.3em;font-size:13px;color:var(--bad);margin:0 0 10px}
+  .linkbtn{display:block;width:100%;background:none;border:0;color:var(--brand);font:inherit;font-size:14px;margin-top:12px;cursor:pointer}
+  #toast{position:fixed;left:50%;bottom:190px;transform:translateX(-50%);background:#1b2230;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw;text-align:center}
+  #toast.show{opacity:.95}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="trip" id="tripBtn" title="Change trip">
+    <small>Current trip ▾</small>
+    <b id="tripName">—</b>
+  </div>
+  <button class="hbtn" id="settingsBtn" aria-label="Settings">⚙ Settings</button>
+</header>
+
+<main>
+  <div class="banner" id="banner" hidden></div>
+
+  <form class="card" id="itemForm" autocomplete="off">
+    <h2 id="formTitle">Add item to cart</h2>
+    <div class="field">
+      <label for="fName">Item name</label>
+      <input id="fName" placeholder="e.g. Amul Toned Milk" list="pastItems">
+      <datalist id="pastItems"></datalist>
+    </div>
+    <div class="grid2">
+      <div class="field">
+        <label for="fMrp">MRP (printed) ₹</label>
+        <input id="fMrp" inputmode="decimal" placeholder="0.00">
+      </div>
+      <div class="field">
+        <label for="fPrice">Offer / shelf price ₹</label>
+        <input id="fPrice" inputmode="decimal" placeholder="same as MRP">
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="field">
+        <label>This price is for</label>
+        <div class="qty">
+          <input id="fPerQty" inputmode="decimal" value="1">
+          <select id="fPerUnit"></select>
+        </div>
+        <div class="hint">e.g. 1 kg, 500 g, 1 L, 1 pc</div>
+      </div>
+      <div class="field">
+        <label>I'm buying</label>
+        <div class="qty">
+          <input id="fQty" inputmode="decimal" value="1">
+          <select id="fQtyUnit"></select>
+        </div>
+        <div class="hint">e.g. 750 g, 2 L, 3 pc</div>
+      </div>
+    </div>
+    <div class="preview">
+      <div><div>Line total</div><b id="pvTotal">₹0.00</b></div>
+      <div class="s" id="pvSave">—</div>
+    </div>
+    <div class="row">
+      <button class="btn" type="submit" id="submitBtn">Add to cart 🛒</button>
+      <button class="btn light" type="button" id="cancelEdit" hidden style="max-width:110px">Cancel</button>
+    </div>
+  </form>
+
+  <div class="list-head">
+    <h2>In your cart</h2>
+    <span id="listInfo"></span>
+  </div>
+  <div id="list"></div>
+</main>
+
+<div id="totals">
+  <div class="in">
+    <div class="tgrid">
+      <div><small>Items</small><b id="tCount">0</b></div>
+      <div><small>MRP value</small><b id="tMrp">₹0</b></div>
+      <div><small>You save</small><b id="tSave" class="good">₹0</b></div>
+      <div class="pay"><small>Total to pay</small><b id="tPay">₹0.00</b></div>
+    </div>
+    <div class="tfoot">
+      <span id="syncStatus">—</span>
+      <button id="finishBtn">Finish trip ✓</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings -->
+<dialog id="settingsDlg">
+  <form class="dlg" method="dialog" id="settingsForm">
+    <h3>Settings</h3>
+    <div class="field">
+      <label for="sUrl">Google Sheet link (Apps Script Web App URL, ends with /exec)</label>
+      <input id="sUrl" placeholder="https://script.google.com/macros/s/…/exec">
+    </div>
+    <div class="field">
+      <label for="sStore">Store name (used for trip names)</label>
+      <input id="sStore" placeholder="Reliance Smart">
+    </div>
+    <div class="row">
+      <button class="btn" type="button" id="saveSettingsBtn">Save</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn light" type="button" id="lockNowBtn">🔒 Lock app</button>
+      <button class="btn light" type="button" id="closeSettings">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Trips -->
+<dialog id="tripsDlg">
+  <div class="dlg">
+    <h3>Shopping trips</h3>
+    <button class="btn" id="newTripBtn">+ Start a new trip</button>
+    <div id="tripsList" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn light" id="closeTrips">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Passcode lock screen -->
+<div id="lock" hidden>
+  <form class="lockbox" id="lockForm" autocomplete="off">
+    <div class="icon">🔒</div>
+    <h2>Enter passcode</h2>
+    <div class="hint">The passcode you set in Code.gs</div>
+    <input id="lockInput" type="password" inputmode="numeric" placeholder="••••" aria-label="Passcode">
+    <p class="lockmsg" id="lockMsg"></p>
+    <button class="btn" type="submit" id="unlockBtn">Unlock</button>
+    <button class="linkbtn" type="button" id="lockSettings">Change Google Sheet link</button>
+    <button class="linkbtn" type="button" id="lockSkip">Use without Google Sheet for now</button>
+  </form>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ---------- Your Google Sheet link ----------
+     Paste your Apps Script Web App URL (ends with /exec) between the quotes.
+     Then on any phone you only need to type the passcode.
+     (Leave it empty to paste the link in the app's Settings instead.) */
+  const SCRIPT_URL = '';
+
+  /* ---------- Units (must match Code.gs) ---------- */
+  const UNITS = {
+    g:     { group: 'weight', f: 1,    label: 'g',     step: 50 },
+    kg:    { group: 'weight', f: 1000, label: 'kg',    step: 0.25 },
+    ml:    { group: 'volume', f: 1,    label: 'ml',    step: 100 },
+    L:     { group: 'volume', f: 1000, label: 'L',     step: 0.5 },
+    pc:    { group: 'count',  f: 1,    label: 'pc',    step: 1 },
+    dozen: { group: 'count',  f: 12,   label: 'dozen', step: 1 },
+    pack:  { group: 'pack',   f: 1,    label: 'pack',  step: 1 }
+  };
+
+  /* ---------- Storage ---------- */
+  const LS_SETTINGS = 'sct_settings', LS_STATE = 'sct_state', LS_NAMES = 'sct_names';
+  const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+
+  let settings = Object.assign({ url: '', passcode: '', store: 'Reliance' }, load(LS_SETTINGS, {}));
+  delete settings.key;
+  let state = load(LS_STATE, null);
+  if (!state || !state.trip) state = { trip: newTripName(), items: [], pendingDeletes: [] };
+  state.pendingDeletes = state.pendingDeletes || [];
+  let pastNames = load(LS_NAMES, []);
+  const save = () => store(LS_STATE, state);
+
+  /* ---------- Utils ---------- */
+  const $ = s => document.querySelector(s);
+  const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
+  const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  const fmtQ = n => String(parseFloat(num(n).toFixed(3)));
+  const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+  const money = n => inr.format(n || 0);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const find = id => state.items.find(i => i.id === id);
+  const sheetUrl = () => settings.url || SCRIPT_URL;
+  const connected = () => !!(sheetUrl() && settings.passcode);
+
+  function newTripName() {
+    const d = new Date();
+    const date = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+    return `${(settings && settings.store) || 'Reliance'} - ${date}, ${time}`;
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  /* ---------- Price maths ---------- */
+  function calc(it) {
+    const mrpRaw = num(it.mrp);
+    const price = (it.price === '' || it.price == null) ? mrpRaw : num(it.price);
+    const mrp = mrpRaw > 0 ? mrpRaw : price;
+    const perQty = num(it.perQty) || 1;
+    const qty = num(it.qty);
+    const pu = UNITS[it.perUnit], qu = UNITS[it.qtyUnit];
+    if (!pu || !qu || pu.group !== qu.group) return { ok: false, mrp, price, perQty, qty, total: 0, mrpTotal: 0, savings: 0 };
+    const factor = (qty * qu.f) / (perQty * pu.f);
+    const total = r2(price * factor), mrpTotal = r2(mrp * factor);
+    return { ok: true, mrp, price, perQty, qty, total, mrpTotal, savings: r2(mrpTotal - total) };
+  }
+  function applyCalc(it) {
+    const c = calc(it);
+    Object.assign(it, { mrp: c.mrp, price: c.price, perQty: c.perQty, qty: c.qty, total: c.total, mrpTotal: c.mrpTotal, savings: c.savings });
+  }
+  function totals() {
+    let pay = 0, mrp = 0;
+    state.items.forEach(i => { pay += num(i.total); mrp += num(i.mrpTotal); });
+    return { pay: r2(pay), mrp: r2(mrp), save: r2(mrp - pay), count: state.items.length };
+  }
+
+  /* ---------- Google Sheets API (Apps Script) ---------- */
+  let lastError = '';
+  async function api(payload, opts) {
+    const url = (opts && opts.url) || sheetUrl();
+    const passcode = (opts && opts.passcode) || settings.passcode;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // plain text avoids CORS pre-flight
+      body: JSON.stringify(Object.assign({}, payload, { passcode }))
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); }
+    catch (e) { throw new Error('Unexpected reply. Check the URL ends with /exec and access is set to "Anyone".'); }
+    if (!data.ok) {
+      if (data.code === 'BAD_PASSCODE' && !(opts && opts.passcode)) {
+        settings.passcode = ''; store(LS_SETTINGS, settings);   // saved passcode no longer valid
+        showLock('Passcode changed. Please enter the new one.');
+      }
+      throw new Error(data.error || 'Request failed');
+    }
+    return data;
+  }
+
+  // All writes go through one queue so they reach the sheet in order.
+  let queue = Promise.resolve();
+  function enqueue(fn) {
+    queue = queue.then(fn).then(() => { lastError = ''; }).catch(err => { lastError = err.message; console.warn(err); }).finally(updateSyncStatus);
+    return queue;
+  }
+
+  const timers = {};
+  function touch(it) {
+    it._v = (it._v || 0) + 1;
+    it.synced = false;
+    save();
+    clearTimeout(timers[it.id]);
+    timers[it.id] = setTimeout(() => { delete timers[it.id]; enqueue(() => pushItem(it.id)); }, 700);
+    updateSyncStatus();
+  }
+
+  function cleanItem(it) {
+    const { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status } = it;
+    return { id, trip, addedOn, name, mrp, price, perQty, perUnit, qty, qtyUnit, status };
+  }
+
+  async function pushItem(id) {
+    const it = find(id);
+    if (!it || it.synced || !connected()) return;
+    const v = it._v;
+    await api({ action: 'upsert', item: cleanItem(it) });
+    if (it._v === v) it.synced = true;
+    save();
+    refreshDots();
+  }
+
+  async function pushDeletes() {
+    if (!connected()) return;
+    while (state.pendingDeletes.length) {
+      await api({ action: 'delete', id: state.pendingDeletes[0] });
+      state.pendingDeletes.shift();
+      save();
+    }
+  }
+
+  function syncAll() {
+    return enqueue(async () => {
+      await pushDeletes();
+      for (const it of state.items.filter(i => !i.synced)) await pushItem(it.id);
+    });
+  }
+
+  async function loadTrip(trip) {
+    if (state.trip !== trip) {
+      state = { trip, items: [], pendingDeletes: state.pendingDeletes || [] };
+      save(); render();
+    }
+    if (!connected()) return;
+    setStatus('Loading from Sheet…');
+    try {
+      await queue;
+      const { items } = await api({ action: 'list', trip });
+      if (state.trip !== trip) return;
+      const localUnsynced = new Map(state.items.filter(i => !i.synced).map(i => [i.id, i]));
+      const dels = new Set(state.pendingDeletes);
+      const fromSheet = items.filter(i => !dels.has(i.id) && !localUnsynced.has(i.id)).map(i => Object.assign(i, { synced: true, _v: 0 }));
+      state.items = [...localUnsynced.values(), ...fromSheet].sort((a, b) => (a.addedOn < b.addedOn ? 1 : -1));
+      lastError = '';
+      save(); render();
+      syncAll();
+    } catch (err) {
+      lastError = err.message;
+      toast('Could not load from Sheet: ' + err.message);
+      updateSyncStatus();
+    }
+  }
+
+  /* ---------- Status ---------- */
+  function setStatus(text, isErr) {
+    const s = $('#syncStatus');
+    s.textContent = text; s.classList.toggle('err', !!isErr);
+  }
+  function updateSyncStatus() {
+    if (!connected()) return setStatus(sheetUrl() ? '🔒 Locked · saved on this phone only' : '📱 Saved on this phone only');
+    const pending = state.items.filter(i => !i.synced).length + state.pendingDeletes.length;
+    if (pending && lastError) return setStatus(`⚠ ${pending} not saved to Sheet · tap to retry`, true);
+    if (pending) return setStatus('Saving to Sheet…');
+    setStatus('✓ Saved to Google Sheet');
+  }
+  function refreshDots() {
+    document.querySelectorAll('.item').forEach(card => {
+      const it = find(card.dataset.id);
+      const dot = card.querySelector('.dot');
+      if (dot && it && it.synced) dot.remove();
+    });
+  }
+
+  /* ---------- Form ---------- */
+  const f = {
+    name: $('#fName'), mrp: $('#fMrp'), price: $('#fPrice'),
+    perQty: $('#fPerQty'), perUnit: $('#fPerUnit'), qty: $('#fQty'), qtyUnit: $('#fQtyUnit')
+  };
+  let editingId = null;
+
+  function fillUnits(sel, group, value) {
+    sel.innerHTML = Object.entries(UNITS)
+      .filter(([, u]) => !group || u.group === group)
+      .map(([k, u]) => `<option value="${k}">${u.label}</option>`).join('');
+    if (value && sel.querySelector(`option[value="${value}"]`)) sel.value = value;
+  }
+  function syncQtyUnits(prefer) {
+    const g = UNITS[f.perUnit.value].group;
+    const cur = prefer || f.qtyUnit.value;
+    fillUnits(f.qtyUnit, g, UNITS[cur] && UNITS[cur].group === g ? cur : f.perUnit.value);
+  }
+
+  function formItem() {
+    let mrp = f.mrp.value.trim(), price = f.price.value.trim();
+    if (!mrp && price) mrp = price;
+    return {
+      name: f.name.value.trim(), mrp, price,
+      perQty: f.perQty.value.trim() || 1, perUnit: f.perUnit.value,
+      qty: f.qty.value.trim(), qtyUnit: f.qtyUnit.value
+    };
+  }
+
+  function updatePreview() {
+    const c = calc(formItem());
+    $('#pvTotal').textContent = money(c.total);
+    const s = $('#pvSave');
+    s.classList.toggle('over', c.savings < 0);
+    s.textContent = c.savings > 0 ? `You save ${money(c.savings)}` : c.savings < 0 ? `⚠ ${money(-c.savings)} above MRP` : (c.total ? 'No discount' : '—');
+  }
+
+  function resetForm() {
+    f.name.value = ''; f.mrp.value = ''; f.price.value = '';
+    f.perQty.value = '1'; f.qty.value = '1';
+    editingId = null;
+    $('#formTitle').textContent = 'Add item to cart';
+    $('#submitBtn').textContent = 'Add to cart 🛒';
+    $('#cancelEdit').hidden = true;
+    updatePreview();
+  }
+
+  function startEdit(it) {
+    editingId = it.id;
+    f.name.value = it.name; f.mrp.value = it.mrp; f.price.value = it.price;
+    f.perQty.value = fmtQ(it.perQty); fillUnits(f.perUnit, null, it.perUnit);
+    f.qty.value = fmtQ(it.qty); syncQtyUnits(it.qtyUnit);
+    $('#formTitle').textContent = 'Edit item';
+    $('#submitBtn').textContent = 'Update item';
+    $('#cancelEdit').hidden = false;
+    updatePreview();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function rememberName(name) {
+    pastNames = [name, ...pastNames.filter(n => n.toLowerCase() !== name.toLowerCase())].slice(0, 200);
+    store(LS_NAMES, pastNames);
+    renderNames();
+  }
+  function renderNames() {
+    $('#pastItems').innerHTML = pastNames.map(n => `<option value="${esc(n)}">`).join('');
+  }
+
+  $('#itemForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const fi = formItem();
+    if (!fi.name) return toast('Enter the item name');
+    if (num(fi.mrp) <= 0) return toast('Enter the MRP or offer price');
+    if (num(fi.qty) <= 0) return toast('Enter the quantity');
+    if (!calc(fi).ok) return toast('Price unit and quantity unit do not match');
+    let it;
+    if (editingId && (it = find(editingId))) {
+      Object.assign(it, fi);
+      toast('Item updated');
+    } else {
+      it = Object.assign({ id: uid(), trip: state.trip, addedOn: new Date().toISOString(), status: 'In Cart' }, fi);
+      state.items.unshift(it);
+      toast(`Added ${it.name}`);
+    }
+    applyCalc(it);
+    rememberName(it.name);
+    touch(it);
+    resetForm();
+    render();
+  });
+  $('#cancelEdit').addEventListener('click', resetForm);
+  ['input', 'change'].forEach(ev => Object.values(f).forEach(el => el.addEventListener(ev, updatePreview)));
+  f.perUnit.addEventListener('change', () => { syncQtyUnits(); updatePreview(); });
+
+  /* ---------- Cart list ---------- */
+  function perText(it) {
+    const pu = UNITS[it.perUnit] || { label: it.perUnit };
+    return num(it.perQty) === 1 ? `${money(it.price)}/${pu.label}` : `${money(it.price)} per ${fmtQ(it.perQty)} ${pu.label}`;
+  }
+  function saveText(it) {
+    return it.savings > 0 ? ` · Save ${money(it.savings)}` : it.savings < 0 ? ` · ⚠ ${money(-it.savings)} over MRP` : '';
+  }
+  function itemHTML(it) {
+    const u = UNITS[it.qtyUnit] || { label: it.qtyUnit };
+    const mrpTxt = it.mrp > it.price ? ` · MRP <s>${money(it.mrp)}</s>` : '';
+    return `<div class="item ${it.status === 'Bought' ? 'bought' : ''}" data-id="${esc(it.id)}">
+      <div class="top">
+        <div class="name">${esc(it.name)}${it.synced ? '' : '<span class="dot" title="Not saved to Sheet yet"></span>'}</div>
+        <div class="total">${money(it.total)}</div>
+      </div>
+      <div class="meta"><span class="per">${perText(it)}</span>${mrpTxt}<span class="save ${it.savings < 0 ? 'over' : ''}">${saveText(it)}</span></div>
+      <div class="ctrl">
+        <div class="stepper">
+          <button type="button" data-act="dec" aria-label="Decrease">−</button>
+          <input data-act="qty" inputmode="decimal" value="${fmtQ(it.qty)}" aria-label="Quantity">
+          <span class="unit">${esc(u.label)}</span>
+          <button type="button" data-act="inc" aria-label="Increase">+</button>
+        </div>
+        <button type="button" class="ghost" data-act="edit">Edit</button>
+        <button type="button" class="ghost red" data-act="del">Delete</button>
+      </div>
+    </div>`;
+  }
+
+  function removeItem(id) {
+    clearTimeout(timers[id]); delete timers[id];
+    state.items = state.items.filter(i => i.id !== id);
+    state.pendingDeletes.push(id);
+    save(); render();
+    enqueue(pushDeletes);
+  }
+
+  $('#list').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const id = btn.closest('.item').dataset.id;
+    const it = find(id);
+    if (!it) return;
+    const act = btn.dataset.act;
+    if (act === 'inc' || act === 'dec') {
+      const step = (UNITS[it.qtyUnit] || { step: 1 }).step;
+      const q = parseFloat((num(it.qty) + (act === 'inc' ? step : -step)).toFixed(3));
+      if (q <= 0) { if (confirm(`Remove ${it.name} from cart?`)) removeItem(id); return; }
+      it.qty = q; applyCalc(it); touch(it); render();
+    } else if (act === 'del') {
+      if (confirm(`Remove ${it.name} from cart?`)) removeItem(id);
+    } else if (act === 'edit') {
+      startEdit(it);
+    }
+  });
+
+  // Typing a quantity directly updates the total live
+  $('#list').addEventListener('input', e => {
+    if (e.target.dataset.act !== 'qty') return;
+    const card = e.target.closest('.item');
+    const it = find(card.dataset.id);
+    if (!it) return;
+    it.qty = e.target.value;
+    applyCalc(it);
+    card.querySelector('.total').textContent = money(it.total);
+    const s = card.querySelector('.save');
+    s.textContent = saveText(it); s.classList.toggle('over', it.savings < 0);
+    renderTotals();
+    touch(it);
+  });
+  $('#list').addEventListener('change', e => { if (e.target.dataset.act === 'qty') render(); });
+
+  function renderTotals() {
+    const t = totals();
+    $('#tCount').textContent = t.count;
+    $('#tMrp').textContent = money(t.mrp);
+    $('#tSave').textContent = money(t.save);
+    $('#tPay').textContent = money(t.pay);
+  }
+
+  function render() {
+    $('#tripName').textContent = state.trip;
+    const banner = $('#banner');
+    banner.hidden = connected();
+    banner.textContent = sheetUrl()
+      ? '🔒 Locked. Items are saved on this phone only. Tap here to enter your passcode.'
+      : 'Not connected to Google Sheets yet. Items are saved on this phone only. Tap here to connect.';
+    const list = $('#list');
+    list.innerHTML = state.items.length
+      ? state.items.map(itemHTML).join('')
+      : '<div class="empty">Your cart is empty.<br>Add your first item above 🛒</div>';
+    const bought = state.items.length && state.items.every(i => i.status === 'Bought');
+    $('#listInfo').textContent = bought ? 'Trip finished' : '';
+    renderTotals();
+    updateSyncStatus();
+  }
+
+  $('#syncStatus').addEventListener('click', () => {
+    if (!connected()) return sheetUrl() ? showLock() : openSettings();
+    toast('Syncing…'); syncAll().then(() => toast(lastError ? 'Still not saved: ' + lastError : 'All saved ✓'));
+  });
+
+  /* ---------- Finish trip ---------- */
+  $('#finishBtn').addEventListener('click', async () => {
+    if (!state.items.length) return toast('Cart is empty');
+    const t = totals();
+    const note = connected()
+      ? 'Items will be marked "Bought" in your Google Sheet and a new trip will start.'
+      : 'You are not connected to Google Sheets, so this trip will be cleared from the phone.';
+    if (!confirm(`Finish this trip?\n\nItems: ${t.count}\nTotal to pay: ${money(t.pay)}\nYou saved: ${money(t.save)}\n\n${note}`)) return;
+    if (connected()) {
+      state.items.forEach(i => { i.status = 'Bought'; i._v = (i._v || 0) + 1; i.synced = false; });
+      Object.keys(timers).forEach(k => { clearTimeout(timers[k]); delete timers[k]; });
+      save(); render();
+      setStatus('Saving trip…');
+      await syncAll();
+      if (state.items.some(i => !i.synced)) {
+        return toast('Could not save to Sheet. Check internet and tap Finish again.');
+      }
+    }
+    state = { trip: newTripName(), items: [], pendingDeletes: state.pendingDeletes };
+    save(); resetForm(); render();
+    toast('Trip saved ✓ New trip started');
+  });
+
+  /* ---------- Trips dialog ---------- */
+  const tripsDlg = $('#tripsDlg');
+  $('#tripBtn').addEventListener('click', openTrips);
+  $('#closeTrips').addEventListener('click', () => tripsDlg.close());
+  $('#newTripBtn').addEventListener('click', () => {
+    const name = prompt('Name for the new trip:', newTripName());
+    if (!name || !name.trim()) return;
+    tripsDlg.close();
+    resetForm();
+    loadTrip(name.trim());
+  });
+
+  async function openTrips() {
+    const list = $('#tripsList');
+    list.innerHTML = `<div class="trip-row current"><div><b>${esc(state.trip)}</b><small>Current · ${state.items.length} items · ${money(totals().pay)}</small></div></div>`;
+    tripsDlg.showModal();
+    if (!connected()) {
+      list.insertAdjacentHTML('beforeend', '<p class="hint">Connect Google Sheets in Settings to see past trips.</p>');
+      return;
+    }
+    list.insertAdjacentHTML('beforeend', '<p class="hint" id="tripsLoading">Loading past trips…</p>');
+    try {
+      const { trips } = await api({ action: 'trips' });
+      const others = trips.filter(t => t.trip !== state.trip);
+      $('#tripsLoading').remove();
+      list.insertAdjacentHTML('beforeend', others.length ? others.map(t => `
+        <div class="trip-row" data-trip="${esc(t.trip)}">
+          <div><b>${esc(t.trip)}</b><small>${t.items} items · saved ${money(t.savings)} · ${t.allBought ? 'Bought' : 'In cart'}</small></div>
+          <b>${money(t.total)}</b>
+        </div>`).join('') : '<p class="hint">No other trips yet.</p>');
+    } catch (err) {
+      const l = $('#tripsLoading'); if (l) l.textContent = 'Could not load trips: ' + err.message;
+    }
+  }
+  $('#tripsList').addEventListener('click', e => {
+    const row = e.target.closest('.trip-row[data-trip]');
+    if (!row) return;
+    tripsDlg.close(); resetForm();
+    loadTrip(row.dataset.trip);
+  });
+
+  /* ---------- Settings dialog ---------- */
+  const settingsDlg = $('#settingsDlg');
+  function openSettings() {
+    $('#sUrl').value = sheetUrl(); $('#sStore').value = settings.store;
+    settingsDlg.showModal();
+  }
+  $('#settingsBtn').addEventListener('click', openSettings);
+  $('#banner').addEventListener('click', () => (sheetUrl() ? showLock() : openSettings()));
+  $('#closeSettings').addEventListener('click', () => settingsDlg.close());
+  $('#saveSettingsBtn').addEventListener('click', () => {
+    const url = $('#sUrl').value.trim();
+    const urlChanged = url !== sheetUrl();
+    settings.url = url === SCRIPT_URL ? '' : url;
+    settings.store = $('#sStore').value.trim() || 'Reliance';
+    if (urlChanged) settings.passcode = '';          // new sheet → ask for its passcode
+    store(LS_SETTINGS, settings);
+    settingsDlg.close();
+    render();
+    if (sheetUrl() && !settings.passcode) showLock();
+    else toast('Settings saved');
+  });
+  $('#lockNowBtn').addEventListener('click', () => {
+    settings.passcode = ''; store(LS_SETTINGS, settings);
+    settingsDlg.close(); render(); showLock();
+  });
+
+  /* ---------- Passcode lock screen ---------- */
+  function showLock(msg) {
+    $('#lockMsg').textContent = msg || '';
+    $('#lockInput').value = '';
+    $('#lock').hidden = false;
+    setTimeout(() => $('#lockInput').focus(), 50);
+  }
+  function hideLock() { $('#lock').hidden = true; }
+
+  $('#lockForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const code = $('#lockInput').value.trim();
+    if (!code) return;
+    if (!sheetUrl()) { hideLock(); openSettings(); return; }
+    const btn = $('#unlockBtn');
+    btn.disabled = true; $('#lockMsg').textContent = 'Checking…';
+    try {
+      await api({ action: 'ping' }, { passcode: code });
+      settings.passcode = code; store(LS_SETTINGS, settings);
+      hideLock();
+      toast('Unlocked ✓');
+      render();
+      loadTrip(state.trip);        // also uploads anything added while locked
+    } catch (err) {
+      $('#lockMsg').textContent = err.message;
+      $('#lockInput').select();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $('#lockSettings').addEventListener('click', () => { hideLock(); openSettings(); });
+  $('#lockSkip').addEventListener('click', () => { hideLock(); render(); });
+
+  /* ---------- Start ---------- */
+  fillUnits(f.perUnit, null, 'pc');
+  syncQtyUnits('pc');
+  renderNames();
+  resetForm();
+  render();
+  if (connected()) loadTrip(state.trip);
+  else if (sheetUrl()) showLock();
+  else if (!state.items.length) setTimeout(openSettings, 400);
+  window.addEventListener('online', () => { if (connected()) syncAll(); });
+})();
+</script>
+</body>
+</html>
